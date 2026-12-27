@@ -13,19 +13,29 @@
 
 ## Models
 
-- **Current baseline (`src/baseline.py`):** Deterministic statistical
-  reference methods (no trained ML/AI weights):
+- **Deterministic baselines (`src/baseline.py`):** Reference statistical
+  methods (no trained ML/AI weights):
   - Equal-weight daily portfolio return aggregation.
   - Rolling 60-day historical Value-at-Risk (VaR) and Expected Shortfall (ES)
     at 95% confidence, shifted by 1 day to avoid look-ahead bias.
   - Rolling 20-day volatility threshold classifier (threshold fitted on the
     training split only at the 80th percentile).
-- **AI / ML regime model (planned):** `TODO:` Document model architecture,
-  training procedure, pretrained checkpoints (if any), and licenses once added.
+- **Gaussian HMM regime detector (`src/models/regime_detector.py`):**
+  Own pure-NumPy implementation of a 2-state full-covariance multivariate
+  Gaussian Hidden Markov Model trained via Baum-Welch EM in the log domain
+  with causal one-step-ahead filtering and Gaussian-mixture VaR/ES.
+  - **Key references:**
+    - Rabiner, L. R. (1989). *A tutorial on hidden Markov models and selected
+      applications in speech recognition.* Proc. IEEE, 77(2), 257–286.
+    - Hamilton, J. D. (1989). *A new approach to the economic analysis of
+      nonstationary time series and the business cycle.* Econometrica, 57(2).
+    - Kupiec, P. H. (1995). *Techniques for verifying the accuracy of risk
+      measurement models.* Journal of Derivatives, 3(2).
 
 ## Libraries
 
-All runtime and test dependencies are pinned in `requirements.txt`.
+All runtime and test dependencies are pinned in `requirements.txt`. No new
+packages were added for the Gaussian HMM (`no hmmlearn/scipy` required).
 
 | Package | Pinned Version | License | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -40,12 +50,23 @@ Standard library modules used include `argparse`, `dataclasses`, `json`,
 
 ## Contributors
 
-- `TODO: YOUR NAME` — Solo student author (problem framing, implementation,
-  evaluation, documentation).
+- `[USER_TO_FILL]` — Solo student author (problem framing, review, final
+  submission ownership).
 
 ## AI-Assistance Disclosure
 
-- `TODO:` Document any AI coding assistants, models, or tools used during the
-  hackathon and how their outputs were reviewed and verified (for example,
-  *"Skeleton scaffolding assisted by an AI coding assistant; all code, data
-  generation, tests, and evaluation outputs were executed and verified locally."*).
+- **Drafted with AI assistance:** Code scaffolding, core modules
+  (`src/config.py`, `src/data_loader.py`, `src/baseline.py`,
+  `src/models/regime_detector.py`, `src/eval/metrics.py`,
+  `src/eval/compare.py`, `app/main.py`), unit/smoke tests
+  (`tests/test_smoke.py`, `tests/test_regime_detector.py`), documentation
+  (`README.md`, `ATTRIBUTION.md`, `DISCLAIMER.md`, `data/README.md`), the
+  synthetic data generator (`data/generate_sample.py`), and the minimalist
+  logo (`app/assets/logo.svg`) were drafted with an AI coding assistant
+  (Google Antigravity agent).
+- **Locally executed & verified (`2026-12-27`, Windows / Python 3.11.9):**
+  - Clean virtual-environment install of exact pins in `requirements.txt`.
+  - Automated test suite: `pytest -q` passed (`14 passed, 1 warning`).
+  - Headless CLI baseline and comparison reports reproduced via
+    `python -m app.main --cli --compare` with `PRE_SEED=42`.
+- **Author review/sign-off:** `[USER_TO_FILL]`

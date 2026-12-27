@@ -1,4 +1,8 @@
+<p align="center"><img src="app/assets/logo.svg" width="96" alt="Portfolio Regime Explainer logo"></p>
+
 # Portfolio Regime Explainer
+
+**Repository:** `[USER_TO_FILL: GitHub URL]`
 
 > **Educational disclaimer:** This prototype uses synthetic data for educational
 > illustration only. It does **not** provide personalized investment advice,
@@ -45,20 +49,34 @@ flowchart LR
     A["data/generate_sample.py"] --> B["data/sample/synthetic_prices.csv"]
     B --> C["src/data_loader.py\n(validate, check missing, embargoed split)"]
     C --> D["src/baseline.py\n(historical VaR/ES + vol threshold)"]
-    D --> E["src/eval/metrics.py\n(Kupiec POF, pinball, bal. acc., F1)"]
-    E --> F["app/main.py\n(Streamlit UI & --cli exporter)"]
+    C --> M["src/models/regime_detector.py\n(2-state Gaussian HMM, train-only EM)"]
+    D --> E["src/eval/metrics.py & compare.py\n(Kupiec POF, pinball, bal. acc., F1, lag)"]
+    M --> E
+    E --> F["app/main.py\n(Streamlit UI & --cli --compare)"]
     F --> G["reports/\n(JSON & Markdown)"]
 ```
 
-## AI Method (Planned)
+## AI Method
 
-- **Day 1–2 (current):** Deterministic statistical reference baselines only
-  (no trained ML/AI weights).
-- **TODO (Day 3+):** Add a probabilistic AI/ML regime detector (e.g., Gaussian
-  Hidden Markov Model or Gaussian Mixture Model) fitted strictly on the
-  training window (`2019-01-01` to `2020-12-31`), and compare it head-to-head
-  against the volatility-threshold baseline on the exact same embargoed
-  validation and test splits.
+The repository pairs deterministic statistical baselines with a pure-NumPy,
+offline **2-state full-covariance multivariate Gaussian HMM**
+([`src/models/regime_detector.py`](src/models/regime_detector.py), no
+`hmmlearn` or `scipy` required):
+
+- **Training:** Baum-Welch EM in the log domain (Rabiner, 1989) with `3`
+  deterministic/seeded restarts (`PRE_SEED=42`, `max_iter=100`, `tol=1e-4`,
+  `reg_covar=1e-6`), fitted **strictly** on the `2019-01-01` to `2020-12-31`
+  training split across all `4` asset returns. Parameters are frozen for
+  validation and test evaluation.
+- **Causal inference (no look-ahead):** Uses one-step-ahead predictive state
+  probabilities `P(s_t | x_0..x_{t-1})` propagated from the forward filter.
+  Neither Viterbi decoding nor smoothed posteriors are used.
+- **Mixture risk forecasts:** Computes one-step-ahead 95% VaR and Expected
+  Shortfall analytically from the predictive 2-component Gaussian mixture.
+- **Unsupervised label alignment:** Orders states by ascending equal-weight
+  portfolio variance (`index 1 = stress`). Post-hoc training label agreement
+  (`0.9465`) is reported strictly as a diagnostic and never used for fitting or
+  alignment.
 
 ## Quickstart
 
@@ -85,7 +103,10 @@ pytest -q
 # 5. Run headless CLI pipeline and export JSON/Markdown reports
 python -m app.main --cli
 
-# 6. Launch the interactive Streamlit dashboard
+# 6. Export Baseline vs. Gaussian HMM comparison reports
+python -m app.main --cli --compare
+
+# 7. Launch the interactive Streamlit dashboard
 streamlit run app/main.py
 ```
 
@@ -109,7 +130,10 @@ pytest -q
 # 5. Run headless CLI pipeline and export JSON/Markdown reports
 python -m app.main --cli
 
-# 6. Launch the interactive Streamlit dashboard
+# 6. Export Baseline vs. Gaussian HMM comparison reports
+python -m app.main --cli --compare
+
+# 7. Launch the interactive Streamlit dashboard
 streamlit run app/main.py
 ```
 
@@ -151,17 +175,64 @@ Reproduced via `python -m app.main --cli` with `PRE_SEED=42`:
 - No transaction costs, taxes, slippage, dividends, or liquidity constraints.
 - Conditionally Gaussian regime shocks understate real-world fat tails.
 
-## Limitations & Risks
+### Baseline vs. Gaussian HMM (Test Split)
 
-- **Synthetic data is not real markets:** Gaussian regime-switching returns
-  omit real-world fat tails, skewness, volatility clustering within a regime,
-  corporate actions, liquidity dry-ups, and structural macro breaks.
-- **Regime detection lag:** Backward-looking 20-day rolling volatility reacts
-  *after* a stress regime begins and can stay elevated after stress subsides.
-- **VaR blind spots:** Historical 95% VaR describes the frequency of mild tail
-  exceedances in a short window; it does not bound extreme crisis losses.
-- **No causal or forward claims:** Metrics measure calibration and detection on
-  synthetic data—never expected investment returns.
+Both models are evaluated on the exact same embargoed test index
+(`2022-01-10` to `2022-12-30`, `n_obs = 255`) via
+`python -m app.main --cli --compare` (`PRE_SEED=42`):
+
+| Metric | Baseline | Gaussian HMM |
+| :--- | ---: | ---: |
+| `n_obs` | `255` | `255` |
+| `var_breach_rate` | `0.0667` | `0.0431` |
+| `expected_breach_rate` | `0.0500` | `0.0500` |
+| `kupiec_lr` | `1.3562` | `0.2646` |
+| `kupiec_p_value` | `0.2442` | `0.6070` |
+| `pinball_loss_q05` | `0.000787` | `0.000727` |
+| `regime_balanced_accuracy` | `0.8774` | `0.8915` |
+| `regime_f1_stress` | `0.7273` | `0.8172` |
+| `max_drawdown_descriptive` | `-0.1514` | `-0.1514` |
+| `true_switches` | `9` | `9` |
+| `pred_switches` | `3` | `9` |
+| `switch_rate_pred` | `0.0118` | `0.0354` |
+| `stress_onsets` | `4` | `4` |
+| `onsets_detected` | `3` | `3` |
+| `mean_detection_lag_days` | `1.00` | `1.33` |
+
+HMM fit summary (training split only): converged in `6` iterations
+(`log_likelihood = 6996.39`), variance-sorted permutation `[1, 0]`, calm
+portfolio daily vol `0.005494`, stress portfolio daily vol `0.013115`, and
+post-hoc diagnostic `train_label_agreement = 0.9465`.
+
+## Limitations, Failure Modes & Stress Caveats
+
+- **VaR breach rate vs. nominal 5%:** On `n_obs = 255` days (expected `12.75`
+  breaches), the baseline recorded `17` breaches (`0.0667`, Kupiec
+  `p = 0.2442`, does not reject at 5%) and the HMM recorded `11` breaches
+  (`0.0431`, Kupiec `p = 0.6070`, does not reject at 5%). Even when Kupiec POF
+  does not reject at 5%, the test has limited statistical power over ~255
+  business days; observed under-coverage means tail risk was understated during
+  stress rather than providing any return guarantee or protective claim.
+- **Regime-switching lag & missed onsets:** Both detectors use `t - 1`
+  information only (no Viterbi or smoothed posteriors), so they react after a
+  stress episode begins. Baseline detected `3/4` stress onsets (missed `1`,
+  mean lag `1.00` days); HMM detected `3/4` onsets (missed `1`, mean lag
+  `1.33` days), with higher switching turnover (`9` vs. `3` predicted
+  switches).
+- **Label-alignment ambiguity:** HMM states are ordered unsupervisedly by
+  ascending portfolio variance (`index 1 = stress`). If two states have similar
+  volatilities or when `K > 2`, variance ordering can become ambiguous and flip
+  labels across seeds. Post-hoc training label agreement (`0.9465`) is reported
+  strictly as a diagnostic and is never used for fitting or alignment.
+- **Synthetic-data & specification bias:** Data are drawn from a known 2-state
+  conditionally Gaussian Markov chain (`K = 2`). Because the Gaussian HMM is
+  correctly specified for this synthetic generator, its metrics may appear more
+  favorable than on real markets with fat tails, jumps, skewness, gradual
+  transitions, liquidity dry-ups, and structural breaks. No real-data
+  out-of-time check has been run yet.
+- **Single seed & single split:** All results come from one fixed seed
+  (`PRE_SEED=42`) and one chronological test split without bootstrap confidence
+  intervals or multi-seed variance bands.
 - **What users should verify:** Follow the 8-item verification checklist in
   [`DISCLAIMER.md`](DISCLAIMER.md) before adapting or interpreting any output.
 
@@ -178,5 +249,5 @@ documented in [`ATTRIBUTION.md`](ATTRIBUTION.md).
 
 ## License
 
-Licensed under the MIT License placeholder in [`LICENSE`](LICENSE) (`TODO:`
-confirm license and fill in `YOUR NAME`).
+Licensed under the MIT License placeholder in [`LICENSE`](LICENSE)
+(`[USER_TO_FILL]`: confirm license and replace placeholder name).

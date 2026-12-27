@@ -8,6 +8,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import sys
 from pathlib import Path
@@ -22,7 +23,15 @@ import pandas as pd  # noqa: E402
 from src import config  # noqa: E402
 from src.baseline import run_baseline  # noqa: E402
 from src.data_loader import load_prices, time_split  # noqa: E402
+from src.eval.compare import (  # noqa: E402
+    export_comparison,
+    render_comparison_markdown,
+    run_comparison,
+)
 from src.eval.metrics import _render_markdown, build_report, evaluate, export_report  # noqa: E402
+from src.models.regime_detector import fit_regime_detector  # noqa: E402
+
+LOGO_PATH: Path = PROJECT_ROOT / "app" / "assets" / "logo.svg"
 
 SplitName = Literal["val", "test"]
 
@@ -90,6 +99,11 @@ def cli(argv: list[str] | None = None) -> int:
         default=config.REPORT_DIR,
         help="Output directory for JSON and Markdown reports.",
     )
+    parser.add_argument(
+        "--compare",
+        action="store_true",
+        help="Also compare Baseline vs. Gaussian HMM and export comparison reports.",
+    )
     args = parser.parse_args(argv)
 
     _, report = run_pipeline(split=args.split)
@@ -98,12 +112,41 @@ def cli(argv: list[str] | None = None) -> int:
     print(_render_markdown(report))
     print(f"Exported JSON report: {json_path}")
     print(f"Exported Markdown report: {md_path}")
+
+    if args.compare:
+        comp_report = run_comparison(split=args.split)
+        comp_json, comp_md = export_comparison(comp_report, out_dir=args.out)
+        print("\n" + render_comparison_markdown(comp_report))
+        print(f"Exported comparison JSON report: {comp_json}")
+        print(f"Exported comparison Markdown report: {comp_md}")
     return 0
+
+
+def _load_logo_html(width: int = 72) -> str:
+    """Return an inline base64 ``<img>`` tag for the local SVG logo."""
+    if not LOGO_PATH.exists():
+        return ""
+    encoded = base64.b64encode(LOGO_PATH.read_bytes()).decode("ascii")
+    return (
+        f'<img src="data:image/svg+xml;base64,{encoded}" '
+        f'width="{width}" alt="Portfolio Regime Explainer logo">'
+    )
 
 
 def streamlit_app() -> None:
     """Render the interactive local Streamlit diagnostic dashboard."""
     import streamlit as st
+
+    @st.cache_data(show_spinner=False)
+    def _cached_comparison(selected_split: SplitName) -> dict[str, Any]:
+        return run_comparison(split=selected_split)
+
+    @st.cache_data(show_spinner=False)
+    def _cached_hmm_frame(eval_dates: tuple[str, ...]) -> pd.DataFrame:
+        prices = load_prices()
+        res = fit_regime_detector(prices, seed=config.SEED)
+        idx = pd.DatetimeIndex(pd.to_datetime(list(eval_dates)))
+        return res.frame.reindex(idx)[["regime_true", "p_stress"]]
 
     st.set_page_config(
         page_title="Portfolio Regime Explainer (Educational)",
@@ -111,13 +154,23 @@ def streamlit_app() -> None:
     )
 
     st.warning(config.DISCLAIMER_SHORT)
-    st.title("Portfolio Regime Explainer")
-    st.caption(
-        "Educational baseline dashboard comparing rolling historical VaR/ES and "
-        "a volatility-threshold regime classifier on synthetic data."
-    )
+
+    logo_html = _load_logo_html(width=72)
+    head_col1, head_col2 = st.columns([1, 10])
+    with head_col1:
+        if logo_html:
+            st.markdown(logo_html, unsafe_allow_html=True)
+    with head_col2:
+        st.title("Portfolio Regime Explainer")
+        st.caption(
+            "Educational dashboard comparing deterministic risk/regime baselines "
+            "and a causal Gaussian HMM on synthetic data."
+        )
 
     with st.sidebar:
+        sidebar_logo = _load_logo_html(width=56)
+        if sidebar_logo:
+            st.markdown(sidebar_logo, unsafe_allow_html=True)
         st.header("Evaluation Controls")
         split: SplitName = st.selectbox(
             "Evaluation split (embargoed)",
@@ -132,6 +185,7 @@ def streamlit_app() -> None:
         st.write(f"**VaR window:** `{config.VAR_WINDOW}` days ({int(config.VAR_ALPHA * 100)}%)")
 
     eval_frame, report = run_pipeline(split=split)
+    comp_report = _cached_comparison(split)
     metrics = report["metrics"]
 
     st.subheader(
@@ -177,13 +231,49 @@ def streamlit_app() -> None:
         )
         st.line_chart(regime_chart)
 
-    with st.expander("Limitations & what to verify"):
-        for assumption in report["assumptions"]:
-            st.markdown(f"- {assumption}")
-        st.markdown(
-            "- **Failure cases:** Lagged rolling volatility reacts after a stress "
-            "episode starts, and historical VaR cannot anticipate unseen tail shocks."
-        )
+    st.subheader("Baseline vs. Gaussian HMM (same embargoed split)")
+    base_m = comp_report["models"]["baseline"]
+    hmm_m = comp_report["models"]["hmm"]
+    comp_specs = [
+        ("n_obs", ".0f"),
+        ("var_breach_rate", ".4f"),
+        ("expected_breach_rate", ".4f"),
+        ("kupiec_lr", ".4f"),
+        ("kupiec_p_value", ".4f"),
+        ("pinball_loss_q05", ".6f"),
+        ("regime_balanced_accuracy", ".4f"),
+        ("regime_f1_stress", ".4f"),
+        ("max_drawdown_descriptive", ".4f"),
+        ("true_switches", ".0f"),
+        ("pred_switches", ".0f"),
+        ("switch_rate_pred", ".4f"),
+        ("stress_onsets", ".0f"),
+        ("onsets_detected", ".0f"),
+        ("mean_detection_lag_days", ".2f"),
+    ]
+    comp_rows = [
+        {
+            "Metric": key,
+            "Baseline": "n/a" if base_m.get(key) is None else format(base_m[key], fmt),
+            "Gaussian HMM": "n/a" if hmm_m.get(key) is None else format(hmm_m[key], fmt),
+        }
+        for key, fmt in comp_specs
+    ]
+    st.dataframe(pd.DataFrame(comp_rows), use_container_width=True, hide_index=True)
+
+    date_keys = tuple(dt.strftime("%Y-%m-%d") for dt in eval_frame.index)
+    hmm_prob_df = _cached_hmm_frame(date_keys).rename(
+        columns={
+            "regime_true": "True Regime (0=calm, 1=stress)",
+            "p_stress": "HMM Predictive P(stress | t-1)",
+        }
+    )
+    st.subheader("Gaussian HMM Predictive Stress Probability vs. True Regime")
+    st.line_chart(hmm_prob_df)
+
+    with st.expander("Limitations, Failure Modes & Stress Caveats"):
+        for note in comp_report["limitations"]:
+            st.markdown(f"- {note}")
         st.markdown(
             "- **Before relying on any output:** Consult `DISCLAIMER.md` and verify "
             "data origin, missing values, split boundaries, and independent reproduction."
@@ -193,20 +283,38 @@ def streamlit_app() -> None:
         json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\n"
     ).encode("utf-8")
     md_bytes = _render_markdown(report).encode("utf-8")
+    comp_json_bytes = (
+        json.dumps(comp_report, indent=2, sort_keys=True, allow_nan=False) + "\n"
+    ).encode("utf-8")
+    comp_md_bytes = render_comparison_markdown(comp_report).encode("utf-8")
 
-    dl_col1, dl_col2 = st.columns(2)
+    dl_col1, dl_col2, dl_col3, dl_col4 = st.columns(4)
     with dl_col1:
         st.download_button(
-            label="Download JSON report",
+            label="Baseline JSON",
             data=json_bytes,
             file_name=f"baseline_report_{split}.json",
             mime="application/json",
         )
     with dl_col2:
         st.download_button(
-            label="Download Markdown report",
+            label="Baseline Markdown",
             data=md_bytes,
             file_name=f"baseline_report_{split}.md",
+            mime="text/markdown",
+        )
+    with dl_col3:
+        st.download_button(
+            label="Comparison JSON",
+            data=comp_json_bytes,
+            file_name=f"comparison_report_{split}.json",
+            mime="application/json",
+        )
+    with dl_col4:
+        st.download_button(
+            label="Comparison Markdown",
+            data=comp_md_bytes,
+            file_name=f"comparison_report_{split}.md",
             mime="text/markdown",
         )
 

@@ -37,6 +37,13 @@ VAR_WINDOW: int = 60
 REGIME_VOL_WINDOW: int = 20
 REGIME_VOL_QUANTILE: float = 0.80
 
+HMM_N_STATES: int = 2
+HMM_N_INIT: int = 3
+HMM_MAX_ITER: int = 100
+HMM_TOL: float = 1e-4
+HMM_REG_COVAR: float = 1e-6
+HMM_STRESS_PROB_THRESHOLD: float = 0.5
+
 REQUIRED_COLUMNS: dict[str, str] = {
     "date": "datetime64[ns]",
     "asset": "object",

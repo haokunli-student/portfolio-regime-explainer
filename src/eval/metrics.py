@@ -321,3 +321,61 @@ def export_report(
     json_path.write_text(json_text, encoding="utf-8", newline="\n")
     md_path.write_text(_render_markdown(report), encoding="utf-8", newline="\n")
     return json_path, md_path
+
+
+def regime_switch_diagnostics(
+    y_true: pd.Series | np.ndarray,
+    y_pred: pd.Series | np.ndarray,
+) -> dict[str, float | None]:
+    """Compute regime-switching turnover and stress-onset detection lag metrics.
+
+    Diagnostics measure how often a detector changes state (turnover) and how
+    many business days elapse after a true calm-to-stress transition (``0 -> 1``)
+    before the detector flags stress within the same true stress episode.
+
+    Args:
+        y_true: Ground-truth binary regime labels in ``{0, 1}``.
+        y_pred: Predicted binary regime labels in ``{0, 1}``.
+
+    Returns:
+        Dictionary containing:
+        - ``true_switches``: Count of label changes in ``y_true``.
+        - ``pred_switches``: Count of label changes in ``y_pred``.
+        - ``switch_rate_pred``: ``pred_switches / (n - 1)`` (``0.0`` if ``n <= 1``).
+        - ``stress_onsets``: Count of ``0 -> 1`` transitions in ``y_true`` (first
+          row never counts as an onset).
+        - ``onsets_detected``: Number of onsets where ``y_pred == 1`` occurs at
+          least once during that true stress episode.
+        - ``mean_detection_lag_days``: Mean ``(first_pred_idx - onset_idx)``
+          across detected onsets, or ``None`` if no onset was detected.
+    """
+    yt = np.asarray(y_true, dtype="int64")
+    yp = np.asarray(y_pred, dtype="int64")
+    if yt.size == 0 or yt.shape != yp.shape:
+        raise ValueError("y_true and y_pred must be non-empty arrays of identical shape.")
+
+    n = int(yt.size)
+    true_switches = int(np.sum(yt[1:] != yt[:-1])) if n > 1 else 0
+    pred_switches = int(np.sum(yp[1:] != yp[:-1])) if n > 1 else 0
+    switch_rate_pred = float(pred_switches / (n - 1)) if n > 1 else 0.0
+
+    onset_indices = [idx for idx in range(1, n) if yt[idx - 1] == 0 and yt[idx] == 1]
+    lags: list[int] = []
+    for onset in onset_indices:
+        end = onset
+        while end < n and yt[end] == 1:
+            end += 1
+        episode_preds = yp[onset:end]
+        hits = np.flatnonzero(episode_preds == 1)
+        if hits.size > 0:
+            lags.append(int(hits[0]))
+
+    mean_lag: float | None = float(np.mean(lags)) if lags else None
+    return {
+        "true_switches": float(true_switches),
+        "pred_switches": float(pred_switches),
+        "switch_rate_pred": switch_rate_pred,
+        "stress_onsets": float(len(onset_indices)),
+        "onsets_detected": float(len(lags)),
+        "mean_detection_lag_days": mean_lag,
+    }
