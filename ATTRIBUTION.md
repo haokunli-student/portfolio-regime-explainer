@@ -78,7 +78,7 @@ Standard library modules used include `argparse`, `dataclasses`, `json`,
   Antigravity agent).
 - **Locally executed & verified (`2026-12-27`, Windows / Python 3.11.9):**
   - Clean virtual-environment install of exact pins in `requirements.txt`.
-  - Automated test suite: `pytest -q` passed (`25 passed, 1 warning`).
+  - Automated test suite: `pytest -q` passed (`31 passed, 1 warning`).
   - Headless CLI baseline, comparison, and ablation reports reproduced via
     `python -m app.main --cli --compare` with `PRE_SEED=42`.
 - **Author review/sign-off:** Haokun LI (`2026-12-27`) — locally verified
