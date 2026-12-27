@@ -294,6 +294,28 @@ def run_oot_evaluation(
     }
 
 
+def fetch_csv_from_url(url: str, timeout: float = 10.0) -> pd.DataFrame:
+    """Fetch a public daily index CSV from an explicit HTTPS/HTTP URL.
+
+    Args:
+        url: Direct URL to a CSV file (e.g. a vetted GitHub raw CSV link).
+        timeout: HTTP timeout in seconds.
+
+    Returns:
+        Raw DataFrame parsed from the CSV payload.
+    """
+    if not (url.startswith("https://") or url.startswith("http://")):
+        raise ValueError(f"Only http(s) URLs are supported, got {url!r}.")
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "portfolio-regime-explainer-educational-oot/1.0"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw_bytes = resp.read()
+    text = raw_bytes.decode("utf-8", errors="replace")
+    return pd.read_csv(io.StringIO(text))
+
+
 def fetch_public_csv(source: str, timeout: float = 10.0) -> tuple[pd.DataFrame, str]:
     """Fetch a public daily index CSV from Stooq or FRED.
 
@@ -307,14 +329,7 @@ def fetch_public_csv(source: str, timeout: float = 10.0) -> tuple[pd.DataFrame, 
     if source not in PUBLIC_SOURCES:
         raise ValueError(f"Unsupported source {source!r}. Choose from {list(PUBLIC_SOURCES)}.")
     url = PUBLIC_SOURCES[source]["url"]
-    req = urllib.request.Request(
-        url,
-        headers={"User-Agent": "portfolio-regime-explainer-educational-oot/1.0"},
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw_bytes = resp.read()
-    text = raw_bytes.decode("utf-8", errors="replace")
-    return pd.read_csv(io.StringIO(text)), url
+    return fetch_csv_from_url(url, timeout=timeout), url
 
 
 def render_oot_markdown(report: dict[str, Any]) -> str:
@@ -418,6 +433,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Public CSV source when using --fetch (default: stooq).",
     )
     parser.add_argument(
+        "--url",
+        type=str,
+        default=None,
+        help="Direct URL to a vetted public or GitHub-hosted raw CSV file (skips cleanly if offline).",
+    )
+    parser.add_argument(
         "--out",
         type=Path,
         default=config.REPORT_DIR,
@@ -427,10 +448,11 @@ def main(argv: list[str] | None = None) -> int:
 
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
-    if args.csv is None and not args.fetch:
+    if args.csv is None and not args.fetch and args.url is None:
         print(
             "Usage:\n"
             "  python -m src.eval.oot_check --fetch --source stooq\n"
+            "  python -m src.eval.oot_check --url https://raw.githubusercontent.com/<org>/<repo>/main/series.csv\n"
             "  python -m src.eval.oot_check --csv path/to/series.csv"
         )
         return 0
@@ -444,6 +466,28 @@ def main(argv: list[str] | None = None) -> int:
             source_url=str(args.csv),
             retrieval_date=today,
         )
+    elif args.url is not None:
+        try:
+            raw_df = fetch_csv_from_url(args.url)
+            returns = parse_public_series(raw_df)
+            report = run_oot_evaluation(
+                returns,
+                source_name="Custom public CSV URL",
+                source_url=args.url,
+                retrieval_date=today,
+            )
+        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError, ValueError) as exc:
+            report = {
+                "project": "Portfolio Regime Explainer",
+                "status": "skipped_offline",
+                "source": {
+                    "name": "Custom public CSV URL",
+                    "url": args.url,
+                    "retrieval_date": today,
+                },
+                "reason": f"Live fetch unavailable ({type(exc).__name__}: {exc}).",
+                "disclaimer": config.DISCLAIMER_SHORT,
+            }
     else:
         meta = PUBLIC_SOURCES[args.source]
         try:

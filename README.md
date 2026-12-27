@@ -108,7 +108,8 @@ python -m app.main --cli --compare
 
 # 7. (Optional) Real-data out-of-time check (offline-safe; skips cleanly if no network)
 python -m src.eval.oot_check --fetch
-# Or supply a local Stooq/FRED CSV:
+# Or supply a vetted public/GitHub-hosted raw CSV URL or local CSV:
+# python -m src.eval.oot_check --url https://raw.githubusercontent.com/<org>/<repo>/main/series.csv
 # python -m src.eval.oot_check --csv path\to\series.csv
 
 # 8. Launch the interactive Streamlit dashboard
@@ -140,7 +141,8 @@ python -m app.main --cli --compare
 
 # 7. (Optional) Real-data out-of-time check (offline-safe; skips cleanly if no network)
 python -m src.eval.oot_check --fetch
-# Or supply a local Stooq/FRED CSV:
+# Or supply a vetted public/GitHub-hosted raw CSV URL or local CSV:
+# python -m src.eval.oot_check --url https://raw.githubusercontent.com/<org>/<repo>/main/series.csv
 # python -m src.eval.oot_check --csv path/to/series.csv
 
 # 8. Launch the interactive Streamlit dashboard

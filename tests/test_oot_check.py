@@ -75,3 +75,16 @@ def test_oot_cli_local_csv_exports_finite_reports(tmp_path: Path) -> None:
     md_text = md_path.read_text(encoding="utf-8")
     assert config.DISCLAIMER_SHORT in md_text
     assert "OOT Metrics Comparison" in md_text
+
+
+def test_oot_cli_url_invalid_skips_cleanly_offline(tmp_path: Path) -> None:
+    """Invalid/non-network --url degrades cleanly to skipped_offline with exit code 0."""
+    out_dir = tmp_path / "url_skip"
+    rc = oot_main(["--url", "ftp://invalid.local/series.csv", "--out", str(out_dir)])
+    assert rc == 0
+
+    parsed = json.loads((out_dir / "oot_report.json").read_text(encoding="utf-8"))
+    assert parsed["status"] == "skipped_offline"
+    assert parsed["source"]["url"] == "ftp://invalid.local/series.csv"
+    assert parsed["disclaimer"] == config.DISCLAIMER_SHORT
+    assert "Reason skipped:" in (out_dir / "oot_report.md").read_text(encoding="utf-8")

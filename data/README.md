@@ -73,8 +73,12 @@ Example commands:
 
 ```bash
 python -m src.eval.oot_check --fetch --source stooq
+python -m src.eval.oot_check --url https://raw.githubusercontent.com/<org>/<repo>/main/series.csv
 python -m src.eval.oot_check --csv path/to/series.csv
 ```
+
+When using a custom public or GitHub-hosted CSV via `--url` or `--csv`, record
+its exact source URL, retrieval date, and license terms in `ATTRIBUTION.md`.
 
 ## Limitations of Synthetic Data
 

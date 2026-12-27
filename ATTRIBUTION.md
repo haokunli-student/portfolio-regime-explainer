@@ -18,6 +18,9 @@
     `https://fred.stlouisfed.org/graph/fredgraph.csv?id=SP500` — retrieval date
     recorded in `reports/oot_report.json` when run; subject to S&P Dow Jones
     Indices / FRED terms of use.
+  - **Custom public / GitHub-hosted CSV (`--url` or `--csv`):** Record the
+    exact source URL, retrieval date, and license/terms here before citing
+    results from any third-party CSV.
 
 ## Models
 

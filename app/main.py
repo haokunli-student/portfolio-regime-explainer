@@ -144,6 +144,58 @@ def _load_logo_html(width: int = 72) -> str:
     )
 
 
+def _render_line_chart(
+    df: pd.DataFrame,
+    y_title: str,
+    height: int = 320,
+) -> None:
+    """Render a line chart with clean axis padding and top legend via Altair.
+
+    Falls back to ``st.line_chart`` if Altair cannot be imported.
+    """
+    import streamlit as st
+
+    try:
+        import altair as alt
+
+        long_df = df.reset_index()
+        date_col = long_df.columns[0]
+        melted = long_df.melt(id_vars=[date_col], var_name="Series", value_name="Value")
+        chart = (
+            alt.Chart(melted)
+            .mark_line(strokeWidth=1.8)
+            .encode(
+                x=alt.X(
+                    f"{date_col}:T",
+                    title="Date",
+                    axis=alt.Axis(titlePadding=12, labelPadding=6, labelAngle=0),
+                ),
+                y=alt.Y(
+                    "Value:Q",
+                    title=y_title,
+                    axis=alt.Axis(titlePadding=12, labelPadding=6),
+                ),
+                color=alt.Color(
+                    "Series:N",
+                    legend=alt.Legend(orient="top", title=None, columns=2),
+                ),
+                tooltip=[
+                    alt.Tooltip(f"{date_col}:T", title="Date"),
+                    alt.Tooltip("Series:N", title="Series"),
+                    alt.Tooltip("Value:Q", title="Value", format=".6f"),
+                ],
+            )
+            .properties(
+                height=height,
+                padding={"left": 14, "right": 14, "top": 12, "bottom": 18},
+            )
+            .interactive()
+        )
+        st.altair_chart(chart, use_container_width=True)
+    except ImportError:
+        st.line_chart(df)
+
+
 def streamlit_app() -> None:
     """Render the interactive local Streamlit diagnostic dashboard."""
     import streamlit as st
@@ -189,11 +241,38 @@ def streamlit_app() -> None:
             index=0,
             help="Chronological split after applying the leading business-day embargo.",
         )
+        print_mode: bool = st.toggle(
+            "Print / screenshot-friendly layout",
+            value=False,
+            help="Stacks charts in one column, expands caveat panels, and adds print CSS.",
+        )
+        show_md_summary: bool = st.toggle(
+            "Show Markdown report summary",
+            value=False,
+            help="Displays the formatted Markdown baseline, comparison, and ablation summaries.",
+        )
         st.markdown("---")
         st.write(f"**Dataset:** `{config.SAMPLE_DATA_PATH.name}` (synthetic)")
         st.write(f"**Seed:** `{config.SEED}`")
         st.write(f"**Embargo:** `{config.EMBARGO_DAYS}` business days")
         st.write(f"**VaR window:** `{config.VAR_WINDOW}` days ({int(config.VAR_ALPHA * 100)}%)")
+
+    if print_mode:
+        st.markdown(
+            """
+            <style>
+            @media print {
+                section[data-testid="stSidebar"],
+                header[data-testid="stHeader"],
+                div[data-testid="stToolbar"],
+                button[kind="secondary"] { display: none !important; }
+                .block-container { padding: 1rem 1.2rem !important; max-width: 100% !important; }
+                div[data-testid="stVerticalBlock"] > div { break-inside: avoid; }
+            }
+            </style>
+            """,
+            unsafe_allow_html=True,
+        )
 
     eval_frame, report = run_pipeline(split=split)
     comp_report = _cached_comparison(split)
@@ -220,27 +299,32 @@ def streamlit_app() -> None:
     ]
     st.dataframe(pd.DataFrame(metric_rows), use_container_width=True, hide_index=True)
 
-    col_left, col_right = st.columns(2)
-    with col_left:
+    risk_chart = eval_frame[["portfolio_return", "var", "es"]].rename(
+        columns={
+            "portfolio_return": "Portfolio Return",
+            "var": "Lagged 95% VaR",
+            "es": "Lagged 95% ES",
+        }
+    )
+    regime_chart = eval_frame[["regime_true", "regime_pred"]].rename(
+        columns={
+            "regime_true": "True Regime (0=calm, 1=stress)",
+            "regime_pred": "Predicted Regime (baseline)",
+        }
+    )
+    if print_mode:
         st.subheader("Daily Portfolio Return vs. Lagged VaR / ES")
-        risk_chart = eval_frame[["portfolio_return", "var", "es"]].rename(
-            columns={
-                "portfolio_return": "Portfolio Return",
-                "var": "Lagged 95% VaR",
-                "es": "Lagged 95% ES",
-            }
-        )
-        st.line_chart(risk_chart)
-
-    with col_right:
+        _render_line_chart(risk_chart, y_title="Daily Return", height=320)
         st.subheader("Latent True Regime vs. Volatility-Threshold Baseline")
-        regime_chart = eval_frame[["regime_true", "regime_pred"]].rename(
-            columns={
-                "regime_true": "True Regime (0=calm, 1=stress)",
-                "regime_pred": "Predicted Regime (baseline)",
-            }
-        )
-        st.line_chart(regime_chart)
+        _render_line_chart(regime_chart, y_title="Regime (0=calm, 1=stress)", height=280)
+    else:
+        col_left, col_right = st.columns(2)
+        with col_left:
+            st.subheader("Daily Portfolio Return vs. Lagged VaR / ES")
+            _render_line_chart(risk_chart, y_title="Daily Return", height=320)
+        with col_right:
+            st.subheader("Latent True Regime vs. Volatility-Threshold Baseline")
+            _render_line_chart(regime_chart, y_title="Regime (0=calm, 1=stress)", height=320)
 
     st.subheader("Baseline vs. Gaussian HMM (same embargoed split)")
     base_m = comp_report["models"]["baseline"]
@@ -280,9 +364,9 @@ def streamlit_app() -> None:
         }
     )
     st.subheader("Gaussian HMM Predictive Stress Probability vs. True Regime")
-    st.line_chart(hmm_prob_df)
+    _render_line_chart(hmm_prob_df, y_title="Probability / Regime", height=300)
 
-    with st.expander("Limitations, Failure Modes & Stress Caveats"):
+    with st.expander("Limitations, Failure Modes & Stress Caveats", expanded=print_mode):
         for note in comp_report["limitations"]:
             st.markdown(f"- {note}")
         st.markdown(
@@ -290,7 +374,7 @@ def streamlit_app() -> None:
             "data origin, missing values, split boundaries, and independent reproduction."
         )
 
-    with st.expander("Ablation: Baseline vs. HMM v1 vs. HMM v2"):
+    with st.expander("Ablation: Baseline vs. HMM v1 vs. HMM v2", expanded=print_mode):
         ablation_path = config.REPORT_DIR / "ablation_report.json"
         if ablation_path.exists():
             abl_data = json.loads(ablation_path.read_text(encoding="utf-8"))
@@ -328,6 +412,17 @@ def streamlit_app() -> None:
                 st.markdown(f"- {caveat}")
         else:
             st.info("Run python -m app.main --cli --compare to generate the ablation report.")
+
+    if show_md_summary:
+        st.markdown("---")
+        st.header("Markdown Report Summary")
+        st.markdown(_render_markdown(report))
+        st.markdown("---")
+        st.markdown(render_comparison_markdown(comp_report))
+        ablation_md_path = config.REPORT_DIR / "ablation_report.md"
+        if ablation_md_path.exists():
+            st.markdown("---")
+            st.markdown(ablation_md_path.read_text(encoding="utf-8"))
 
     json_bytes = (
         json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\n"
