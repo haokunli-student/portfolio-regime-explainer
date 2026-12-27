@@ -114,6 +114,8 @@ python -m src.eval.oot_check --fetch
 
 # 8. Launch the interactive Streamlit dashboard
 streamlit run app/main.py
+# (Optional) One-command offline demo launcher + 60-90s recording cue sheet:
+# .\scripts\demo.ps1 [-PrintOnly] [-SkipTests] [-NoBrowser] [-Port 8502]
 ```
 
 ### macOS / Linux (Bash)
@@ -215,6 +217,10 @@ HMM fit summary (training split only): converged in `6` iterations
 (`log_likelihood = 6996.39`), variance-sorted permutation `[1, 0]`, calm
 portfolio daily vol `0.005494`, stress portfolio daily vol `0.013115`, and
 post-hoc diagnostic `train_label_agreement = 0.9465`.
+
+Probability calibration & transition persistence diagnostics (`comparison_report.md`):
+- `brier_p_stress = 0.0553`, `ece_p_stress_5bin = 0.0190` (5-bin Expected Calibration Error on `[0, 1]`).
+- `p_stay_calm = 0.9873` (`78.82` days implied mean calm duration), `p_stay_stress = 0.9439` (`17.82` days implied mean stress duration), `stationary_stress_share = 0.1844` (vs. synthetic generator's `0.1667` theoretical stationary share).
 
 ## Optimization & Ablation (HMM v2)
 

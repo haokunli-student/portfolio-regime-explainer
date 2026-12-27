@@ -401,3 +401,76 @@ def brier_score(
     if yt.size == 0 or yt.shape != probs.shape:
         raise ValueError("y_true and p must be non-empty arrays of identical shape.")
     return float(np.mean((probs - yt) ** 2))
+
+
+def expected_calibration_error(
+    y_true: pd.Series | np.ndarray,
+    p: pd.Series | np.ndarray,
+    n_bins: int = 5,
+) -> float:
+    """Compute uniform-bin Expected Calibration Error (ECE) on ``[0, 1]``.
+
+    Uses ``n_bins`` equal-width bins spanning ``[0.0, 1.0]`` with the final bin
+    right-inclusive. Lower values indicate better probability calibration.
+
+    Args:
+        y_true: Ground-truth binary labels in ``{0, 1}``.
+        p: Predicted probabilities for class ``1`` in ``[0.0, 1.0]``.
+        n_bins: Number of uniform-width probability bins (default ``5``).
+
+    Returns:
+        Weighted mean absolute calibration gap in ``[0.0, 1.0]``.
+    """
+    if n_bins < 1:
+        raise ValueError(f"n_bins must be >= 1, got {n_bins}.")
+    yt = np.asarray(y_true, dtype="float64")
+    probs = np.asarray(p, dtype="float64")
+    if yt.size == 0 or yt.shape != probs.shape:
+        raise ValueError("y_true and p must be non-empty arrays of identical shape.")
+    if not np.all(np.isfinite(probs)) or not np.all((probs >= 0.0) & (probs <= 1.0)):
+        raise ValueError("Predicted probabilities must be finite and within [0.0, 1.0].")
+
+    edges = np.linspace(0.0, 1.0, n_bins + 1)
+    n_total = float(yt.size)
+    ece = 0.0
+    for idx in range(n_bins):
+        lo, hi = edges[idx], edges[idx + 1]
+        if idx == n_bins - 1:
+            mask = (probs >= lo) & (probs <= hi)
+        else:
+            mask = (probs >= lo) & (probs < hi)
+        count = int(np.sum(mask))
+        if count > 0:
+            ece += (count / n_total) * abs(float(np.mean(yt[mask])) - float(np.mean(probs[mask])))
+    return float(ece)
+
+
+def transition_persistence_summary(transmat: np.ndarray) -> dict[str, float]:
+    """Summarize 2-state Markov transition persistence and implied regime durations.
+
+    Args:
+        transmat: Row-stochastic ``2 x 2`` transition matrix ``A`` where state
+            ``0`` is calm and state ``1`` is stress.
+
+    Returns:
+        Dictionary with ``p_stay_calm``, ``p_stay_stress``,
+        ``expected_calm_duration_days``, ``expected_stress_duration_days``,
+        and ``stationary_stress_share``.
+    """
+    mat = np.asarray(transmat, dtype="float64")
+    if mat.shape != (2, 2):
+        raise ValueError(f"Expected a (2, 2) transition matrix, got shape {mat.shape}.")
+    if not np.all(np.isfinite(mat)):
+        raise ValueError("Transition matrix contains non-finite values.")
+
+    p00 = float(mat[0, 0])
+    p01 = float(mat[0, 1])
+    p10 = float(mat[1, 0])
+    p11 = float(mat[1, 1])
+    return {
+        "p_stay_calm": p00,
+        "p_stay_stress": p11,
+        "expected_calm_duration_days": float(1.0 / max(1.0 - p00, 1e-12)),
+        "expected_stress_duration_days": float(1.0 / max(1.0 - p11, 1e-12)),
+        "stationary_stress_share": float(p01 / max(p01 + p10, 1e-12)),
+    }

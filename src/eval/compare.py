@@ -17,7 +17,13 @@ import pandas as pd
 from src import config
 from src.baseline import run_baseline
 from src.data_loader import load_prices, time_split
-from src.eval.metrics import evaluate, regime_switch_diagnostics
+from src.eval.metrics import (
+    brier_score,
+    evaluate,
+    expected_calibration_error,
+    regime_switch_diagnostics,
+    transition_persistence_summary,
+)
 from src.models.regime_detector import fit_regime_detector
 
 SplitName = Literal["val", "test"]
@@ -147,6 +153,13 @@ def run_comparison(split: SplitName = "test") -> dict[str, Any]:
         **evaluate(hmm_eval, alpha=config.VAR_ALPHA),
         **regime_switch_diagnostics(hmm_eval["regime_true"], hmm_eval["regime_pred"]),
     }
+    hmm_diagnostics: dict[str, Any] = {
+        "brier_p_stress": brier_score(hmm_eval["regime_true"], hmm_eval["p_stress"]),
+        "ece_p_stress_5bin": expected_calibration_error(
+            hmm_eval["regime_true"], hmm_eval["p_stress"], n_bins=5
+        ),
+        "transition_persistence": transition_persistence_summary(hmm_res.params.transmat),
+    }
 
     start_str = eval_index.min().strftime("%Y-%m-%d")
     end_str = eval_index.max().strftime("%Y-%m-%d")
@@ -189,6 +202,7 @@ def run_comparison(split: SplitName = "test") -> dict[str, Any]:
             "baseline": base_metrics,
             "hmm": hmm_metrics,
         },
+        "hmm_diagnostics": hmm_diagnostics,
         "assumptions": [
             "Synthetic, seeded multi-asset daily returns (not real market data).",
             "Equal-weight portfolio rebalanced daily with no drift.",
@@ -270,6 +284,31 @@ def render_comparison_markdown(report: dict[str, Any]) -> str:
                 f"`{hmm_fit['train_label_agreement']:.4f}`"
             ),
             "",
+        ]
+    )
+
+    diag = report.get("hmm_diagnostics")
+    if diag is not None:
+        pers = diag["transition_persistence"]
+        lines.extend(
+            [
+                "## Probability Calibration & Transition Persistence (HMM v1)",
+                "",
+                "| Diagnostic | Value | Interpretation |",
+                "| :--- | ---: | :--- |",
+                f"| `brier_p_stress` | `{diag['brier_p_stress']:.4f}` | Mean squared error of predictive `P(stress)` (lower is better) |",
+                f"| `ece_p_stress_5bin` | `{diag['ece_p_stress_5bin']:.4f}` | 5-bin Expected Calibration Error on `[0, 1]` (lower is better) |",
+                f"| `p_stay_calm` | `{pers['p_stay_calm']:.4f}` | Diagonal transition probability `P(calm -> calm)` (train fit) |",
+                f"| `p_stay_stress` | `{pers['p_stay_stress']:.4f}` | Diagonal transition probability `P(stress -> stress)` (train fit) |",
+                f"| `expected_calm_duration_days` | `{pers['expected_calm_duration_days']:.2f}` | Implied mean calm episode length (`1 / (1 - p_00)`) |",
+                f"| `expected_stress_duration_days` | `{pers['expected_stress_duration_days']:.2f}` | Implied mean stress episode length (`1 / (1 - p_11)`) |",
+                f"| `stationary_stress_share` | `{pers['stationary_stress_share']:.4f}` | Implied long-run stress share from fitted `transmat` |",
+                "",
+            ]
+        )
+
+    lines.extend(
+        [
             "## Assumptions",
             "",
         ]

@@ -356,6 +356,20 @@ def streamlit_app() -> None:
     ]
     st.dataframe(pd.DataFrame(comp_rows), use_container_width=True, hide_index=True)
 
+    hmm_diag = comp_report.get("hmm_diagnostics")
+    if hmm_diag is not None:
+        pers = hmm_diag["transition_persistence"]
+        st.caption(
+            "HMM v1 calibration & persistence (train-fitted Markov matrix; "
+            "HMM v2 was rolled back under the pre-registered guard):"
+        )
+        diag_cols = st.columns(5)
+        diag_cols[0].metric("Brier P(stress)", f"{hmm_diag['brier_p_stress']:.4f}")
+        diag_cols[1].metric("5-bin ECE", f"{hmm_diag['ece_p_stress_5bin']:.4f}")
+        diag_cols[2].metric("Mean Calm Dur.", f"{pers['expected_calm_duration_days']:.1f} d")
+        diag_cols[3].metric("Mean Stress Dur.", f"{pers['expected_stress_duration_days']:.1f} d")
+        diag_cols[4].metric("Stationary Stress", f"{pers['stationary_stress_share']:.1%}")
+
     date_keys = tuple(dt.strftime("%Y-%m-%d") for dt in eval_frame.index)
     hmm_prob_df = _cached_hmm_frame(date_keys).rename(
         columns={
