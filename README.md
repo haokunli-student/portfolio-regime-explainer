@@ -2,7 +2,7 @@
 
 # Portfolio Regime Explainer
 
-**Repository:** `[USER_TO_FILL: GitHub URL]`
+**Repository:** https://github.com/haokunli-student/portfolio-regime-explainer *(under [haokunli-student](https://github.com/haokunli-student?tab=repositories); update slug only if the final repo name differs)*
 
 > **Educational disclaimer:** This prototype uses synthetic data for educational
 > illustration only. It does **not** provide personalized investment advice,
@@ -103,10 +103,15 @@ pytest -q
 # 5. Run headless CLI pipeline and export JSON/Markdown reports
 python -m app.main --cli
 
-# 6. Export Baseline vs. Gaussian HMM comparison reports
+# 6. Export Baseline vs. Gaussian HMM comparison and ablation reports
 python -m app.main --cli --compare
 
-# 7. Launch the interactive Streamlit dashboard
+# 7. (Optional) Real-data out-of-time check (offline-safe; skips cleanly if no network)
+python -m src.eval.oot_check --fetch
+# Or supply a local Stooq/FRED CSV:
+# python -m src.eval.oot_check --csv path\to\series.csv
+
+# 8. Launch the interactive Streamlit dashboard
 streamlit run app/main.py
 ```
 
@@ -130,10 +135,15 @@ pytest -q
 # 5. Run headless CLI pipeline and export JSON/Markdown reports
 python -m app.main --cli
 
-# 6. Export Baseline vs. Gaussian HMM comparison reports
+# 6. Export Baseline vs. Gaussian HMM comparison and ablation reports
 python -m app.main --cli --compare
 
-# 7. Launch the interactive Streamlit dashboard
+# 7. (Optional) Real-data out-of-time check (offline-safe; skips cleanly if no network)
+python -m src.eval.oot_check --fetch
+# Or supply a local Stooq/FRED CSV:
+# python -m src.eval.oot_check --csv path/to/series.csv
+
+# 8. Launch the interactive Streamlit dashboard
 streamlit run app/main.py
 ```
 
@@ -204,6 +214,54 @@ HMM fit summary (training split only): converged in `6` iterations
 portfolio daily vol `0.005494`, stress portfolio daily vol `0.013115`, and
 post-hoc diagnostic `train_label_agreement = 0.9465`.
 
+## Optimization & Ablation (HMM v2)
+
+Running `python -m app.main --cli --compare` also runs a multi-seed stability
+audit and a strict **train-fit / validation-select / test-once** ablation
+(exporting gitignored `reports/ablation_report.json` and
+`reports/ablation_report.md`):
+
+- **Selection protocol:** `9` frozen training-only HMM fits
+  (`reg_covar` in `{1e-6, 1e-5, 1e-4}`, sticky transition pseudo-count
+  `kappa` in `{0, 10, 50}`) × `13` causal hysteresis threshold pairs
+  `(tau_on, tau_off)` = `117` candidates evaluated strictly on the embargoed
+  `2021` validation split (`2021-01-08` to `2021-12-31`, `n_obs = 256`).
+  Feasibility requires `kupiec_p_value_val >= 0.05` and
+  `f1_val >= f1_val(v1) - 0.01`; objective maximizes
+  `J = f1_stress - 0.02 * lag - 1.0 * max(0, switch_rate_pred - switch_rate_true)`.
+- **Selected HMM v2 config (`14/117` feasible):**
+  `reg_covar=1e-06`, `trans_pseudocount=0.0`, `threshold_on=0.4`,
+  `threshold_off=0.4` (no train+val refit, keeping the comparison fair to v1).
+
+| Metric | Baseline | HMM v1 | HMM v2 |
+| :--- | ---: | ---: | ---: |
+| `var_breach_rate` | `0.0667` | `0.0431` | `0.0431` |
+| `expected_breach_rate` | `0.0500` | `0.0500` | `0.0500` |
+| `kupiec_lr` | `1.3562` | `0.2646` | `0.2646` |
+| `kupiec_p_value` | `0.2442` | `0.6070` | `0.6070` |
+| `pinball_loss_q05` | `0.000787` | `0.000727` | `0.000727` |
+| `regime_balanced_accuracy` | `0.8774` | `0.8915` | `0.8843` |
+| `regime_f1_stress` | `0.7273` | `0.8172` | `0.7917` |
+| `max_drawdown_descriptive` | `-0.1514` | `-0.1514` | `-0.1514` |
+| `pred_switches` | `3` | `9` | `11` |
+| `switch_rate_pred` | `0.0118` | `0.0354` | `0.0433` |
+| `stress_onsets` | `4` | `4` | `4` |
+| `onsets_detected` | `3` | `3` | `3` |
+| `mean_detection_lag_days` | `1.00` | `1.33` | `1.33` |
+| `brier_p_stress` | `n/a` | `0.0553` | `0.0553` |
+
+- **Multi-seed EM stability audit (training split only, seeds `{7, 11, 42, 123, 2027}`):**
+  Both `quantile` and `random` initialization strategies converged on all `5`
+  seeds with identical summary stability: `LL range = 0.0069` (`6996.39`, std
+  `0.0028`), `min label consistency vs seed 42 = 1.0000`,
+  `max |mean diff| vs seed 42 = 0.000011`, `std calm / stress vol = 0.000001 / 0.000009`,
+  `std transmat diag = [6.2e-05, 0.000196]`, and `all stress_vol > calm_vol = True`.
+- **Pre-registered verdict:** **ROLLBACK: keep HMM v1 as primary** (`keep_v2 = False`).
+  Although lowering `tau_on/tau_off` to `0.4` improved 2021 validation lag
+  (`1.00` vs `1.25`), on the untouched 2022 test guard it failed the stress F1
+  guard (`0.7917 < 0.7972`), increased turnover (`0.0433` vs `0.0354`), and
+  did not reduce test lag (`1.33` vs `1.33`). Default settings stay on HMM v1.
+
 ## Limitations, Failure Modes & Stress Caveats
 
 - **VaR breach rate vs. nominal 5%:** On `n_obs = 255` days (expected `12.75`
@@ -249,5 +307,4 @@ documented in [`ATTRIBUTION.md`](ATTRIBUTION.md).
 
 ## License
 
-Licensed under the MIT License placeholder in [`LICENSE`](LICENSE)
-(`[USER_TO_FILL]`: confirm license and replace placeholder name).
+Licensed under the [MIT License](LICENSE) (Copyright (c) 2026 Haokun LI).

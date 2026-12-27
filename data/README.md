@@ -55,8 +55,26 @@ set) and prints the output path, row count, and regime distribution.
 
 ## License
 
-Released under the same license as the repository (`LICENSE`, MIT placeholder —
-confirm before submission).
+Released under the MIT License ([`LICENSE`](../LICENSE), Copyright (c) 2026 Haokun LI).
+
+## Optional Real-Data OOT Sources
+
+The repository does not bundle real-world market data. To run an optional
+out-of-time sanity check on a public daily index CSV without affecting offline
+tests, use `src/eval/oot_check.py`:
+
+- **Stooq S&P 500 daily index (`^spx`):** `https://stooq.com/q/d/l/?s=^spx&i=d`
+  (subject to Stooq terms; retrieval date recorded in `reports/oot_report.json`).
+- **FRED S&P 500 daily index (`SP500`):** `https://fred.stlouisfed.org/graph/fredgraph.csv?id=SP500`
+  (subject to S&P Dow Jones Indices / FRED terms of use; retrieval date recorded
+  in `reports/oot_report.json`).
+
+Example commands:
+
+```bash
+python -m src.eval.oot_check --fetch --source stooq
+python -m src.eval.oot_check --csv path/to/series.csv
+```
 
 ## Limitations of Synthetic Data
 

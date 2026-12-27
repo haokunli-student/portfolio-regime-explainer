@@ -44,6 +44,18 @@ HMM_TOL: float = 1e-4
 HMM_REG_COVAR: float = 1e-6
 HMM_STRESS_PROB_THRESHOLD: float = 0.5
 
+AUDIT_SEEDS: tuple[int, ...] = (7, 11, 42, 123, 2027)
+ABLATION_REG_COVAR_GRID: tuple[float, ...] = (1e-6, 1e-5, 1e-4)
+ABLATION_TRANS_PSEUDOCOUNT_GRID: tuple[float, ...] = (0.0, 10.0, 50.0)
+ABLATION_THRESHOLD_ON_GRID: tuple[float, ...] = (0.3, 0.4, 0.5, 0.6)
+ABLATION_THRESHOLD_OFF_GRID: tuple[float, ...] = (0.2, 0.3, 0.4, 0.5)
+SELECTION_MIN_KUPIEC_P: float = 0.05
+SELECTION_F1_TOLERANCE: float = 0.01
+SELECTION_LAG_WEIGHT: float = 0.02
+SELECTION_SWITCH_WEIGHT: float = 1.0
+SELECTION_MISSING_LAG_PENALTY: float = 10.0
+KEEP_F1_TOLERANCE: float = 0.02
+
 REQUIRED_COLUMNS: dict[str, str] = {
     "date": "datetime64[ns]",
     "asset": "object",

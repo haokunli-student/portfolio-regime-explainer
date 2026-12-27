@@ -23,6 +23,11 @@ import pandas as pd  # noqa: E402
 from src import config  # noqa: E402
 from src.baseline import run_baseline  # noqa: E402
 from src.data_loader import load_prices, time_split  # noqa: E402
+from src.eval.ablation import (  # noqa: E402
+    export_ablation,
+    render_ablation_markdown,
+    run_ablation,
+)
 from src.eval.compare import (  # noqa: E402
     export_comparison,
     render_comparison_markdown,
@@ -119,6 +124,12 @@ def cli(argv: list[str] | None = None) -> int:
         print("\n" + render_comparison_markdown(comp_report))
         print(f"Exported comparison JSON report: {comp_json}")
         print(f"Exported comparison Markdown report: {comp_md}")
+
+        ablation_report = run_ablation()
+        abl_json, abl_md = export_ablation(ablation_report, out_dir=args.out)
+        print("\n" + render_ablation_markdown(ablation_report))
+        print(f"Exported ablation JSON report: {abl_json}")
+        print(f"Exported ablation Markdown report: {abl_md}")
     return 0
 
 
@@ -278,6 +289,45 @@ def streamlit_app() -> None:
             "- **Before relying on any output:** Consult `DISCLAIMER.md` and verify "
             "data origin, missing values, split boundaries, and independent reproduction."
         )
+
+    with st.expander("Ablation: Baseline vs. HMM v1 vs. HMM v2"):
+        ablation_path = config.REPORT_DIR / "ablation_report.json"
+        if ablation_path.exists():
+            abl_data = json.loads(ablation_path.read_text(encoding="utf-8"))
+            abl_base = abl_data["test"]["baseline"]
+            abl_v1 = abl_data["test"]["hmm_v1"]
+            abl_v2 = abl_data["test"]["hmm_v2"]
+            abl_specs = [
+                ("var_breach_rate", ".4f"),
+                ("expected_breach_rate", ".4f"),
+                ("kupiec_lr", ".4f"),
+                ("kupiec_p_value", ".4f"),
+                ("pinball_loss_q05", ".6f"),
+                ("regime_balanced_accuracy", ".4f"),
+                ("regime_f1_stress", ".4f"),
+                ("max_drawdown_descriptive", ".4f"),
+                ("pred_switches", ".0f"),
+                ("switch_rate_pred", ".4f"),
+                ("stress_onsets", ".0f"),
+                ("onsets_detected", ".0f"),
+                ("mean_detection_lag_days", ".2f"),
+                ("brier_p_stress", ".4f"),
+            ]
+            abl_rows = [
+                {
+                    "Metric": key,
+                    "Baseline": "n/a" if abl_base.get(key) is None else format(abl_base[key], fmt),
+                    "HMM v1": "n/a" if abl_v1.get(key) is None else format(abl_v1[key], fmt),
+                    "HMM v2": "n/a" if abl_v2.get(key) is None else format(abl_v2[key], fmt),
+                }
+                for key, fmt in abl_specs
+            ]
+            st.dataframe(pd.DataFrame(abl_rows), use_container_width=True, hide_index=True)
+            st.markdown(f"**Decision:** {abl_data['decision']['verdict']}")
+            for caveat in abl_data["caveats"]:
+                st.markdown(f"- {caveat}")
+        else:
+            st.info("Run python -m app.main --cli --compare to generate the ablation report.")
 
     json_bytes = (
         json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\n"

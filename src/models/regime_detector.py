@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -248,6 +249,8 @@ class GaussianHMM:
         tol: float = config.HMM_TOL,
         reg_covar: float = config.HMM_REG_COVAR,
         seed: int = config.SEED,
+        trans_pseudocount: float = 0.0,
+        init_strategy: Literal["quantile", "random"] = "quantile",
     ) -> None:
         """Configure the Gaussian HMM estimator.
 
@@ -258,6 +261,11 @@ class GaussianHMM:
             tol: Convergence tolerance on absolute log-likelihood improvement.
             reg_covar: Diagonal ridge added to each covariance matrix in M-step.
             seed: Integer random seed for reproducible restarts.
+            trans_pseudocount: Non-negative sticky Dirichlet pseudo-count added
+                to the diagonal of expected transition counts in the M-step.
+            init_strategy: Initialization mode (``"quantile"`` uses quantile
+                seeding for restart 0; ``"random"`` uses random assignments for
+                all restarts).
         """
         if n_states < 2:
             raise ValueError(f"n_states must be >= 2, got {n_states}.")
@@ -269,6 +277,14 @@ class GaussianHMM:
             raise ValueError(f"tol must be non-negative, got {tol}.")
         if reg_covar <= 0.0:
             raise ValueError(f"reg_covar must be strictly positive, got {reg_covar}.")
+        if trans_pseudocount < 0.0:
+            raise ValueError(
+                f"trans_pseudocount must be non-negative, got {trans_pseudocount}."
+            )
+        if init_strategy not in ("quantile", "random"):
+            raise ValueError(
+                f"init_strategy must be 'quantile' or 'random', got {init_strategy!r}."
+            )
 
         self.n_states = int(n_states)
         self.n_init = int(n_init)
@@ -276,6 +292,8 @@ class GaussianHMM:
         self.tol = float(tol)
         self.reg_covar = float(reg_covar)
         self.seed = int(seed)
+        self.trans_pseudocount = float(trans_pseudocount)
+        self.init_strategy: Literal["quantile", "random"] = init_strategy
         self.params_: GaussianHMMParams | None = None
 
     def _validate_x(self, x: np.ndarray) -> np.ndarray:
@@ -331,7 +349,7 @@ class GaussianHMM:
         k = self.n_states
         eye = np.eye(n_dim, dtype="float64")
 
-        if init_idx == 0:
+        if init_idx == 0 and self.init_strategy == "quantile":
             abs_port = np.abs(np.mean(x, axis=1))
             if k == 2:
                 cut = float(np.quantile(abs_port, 0.80))
@@ -422,7 +440,12 @@ class GaussianHMM:
                 xi_sum += np.exp(log_xi)
 
             new_start = gamma[0] / np.maximum(np.sum(gamma[0]), _LOG_FLOOR)
-            new_trans = _normalize_rows(xi_sum)
+            if self.trans_pseudocount > 0.0:
+                new_trans = _normalize_rows(
+                    xi_sum + self.trans_pseudocount * np.eye(k, dtype="float64")
+                )
+            else:
+                new_trans = _normalize_rows(xi_sum)
 
             nk = np.sum(gamma, axis=0)
             new_means = means.copy()
@@ -539,21 +562,79 @@ class GaussianHMM:
         return pred
 
 
+def apply_hysteresis(
+    p: np.ndarray,
+    threshold_on: float,
+    threshold_off: float,
+) -> np.ndarray:
+    """Apply a causal two-threshold hysteresis rule to stress probabilities.
+
+    Starts in calm state ``0``. Switches ``0 -> 1`` when ``p > threshold_on``
+    and switches ``1 -> 0`` when ``p <= threshold_off``. When
+    ``threshold_on == threshold_off``, this reduces exactly to
+    ``(p > threshold_on)``.
+
+    Args:
+        p: 1D array of predictive stress probabilities in ``[0.0, 1.0]``.
+        threshold_on: Upper entry threshold for switching into stress (``1``).
+        threshold_off: Lower exit threshold for returning to calm (``0``).
+
+    Returns:
+        1D ``int64`` array of predicted regime labels in ``{0, 1}``.
+    """
+    if not (0.0 <= threshold_off <= threshold_on <= 1.0):
+        raise ValueError(
+            "Thresholds must satisfy 0.0 <= threshold_off <= threshold_on <= 1.0, "
+            f"got threshold_on={threshold_on}, threshold_off={threshold_off}."
+        )
+    probs = np.asarray(p, dtype="float64")
+    if probs.ndim != 1:
+        raise ValueError(f"Expected 1D probability array, got shape {probs.shape}.")
+
+    out = np.zeros(probs.shape[0], dtype="int64")
+    state = 0
+    for idx in range(probs.shape[0]):
+        val = float(probs[idx])
+        if state == 0 and val > threshold_on:
+            state = 1
+        elif state == 1 and val <= threshold_off:
+            state = 0
+        out[idx] = state
+    return out
+
+
 def fit_regime_detector(
     df: pd.DataFrame,
     *,
     seed: int = config.SEED,
+    reg_covar: float = config.HMM_REG_COVAR,
+    trans_pseudocount: float = 0.0,
+    n_init: int = config.HMM_N_INIT,
+    init_strategy: Literal["quantile", "random"] = "quantile",
+    threshold_on: float = config.HMM_STRESS_PROB_THRESHOLD,
+    threshold_off: float | None = None,
 ) -> RegimeDetectorResult:
     """Fit the 2-state Gaussian HMM strictly on train and predict causally.
+
+    Default arguments reproduce the Day 3–6 HMM v1 baseline bit-for-bit.
 
     Args:
         df: Validated long-format price/return DataFrame.
         seed: Fixed integer seed for reproducible EM initialization.
+        reg_covar: Diagonal ridge added to state covariance matrices in M-step.
+        trans_pseudocount: Sticky Dirichlet pseudo-count added to diagonal
+            transition counts in M-step.
+        n_init: Number of EM restarts.
+        init_strategy: Initialization mode (``"quantile"`` or ``"random"``).
+        threshold_on: Upper hysteresis entry threshold for stress state ``1``.
+        threshold_off: Lower hysteresis exit threshold for calm state ``0``.
+            Defaults to ``threshold_on`` (single-threshold rule).
 
     Returns:
         ``RegimeDetectorResult`` with aligned frozen parameters, causal
         prediction frame, and diagnostic training-period agreement.
     """
+    eff_off = threshold_on if threshold_off is None else threshold_off
     wide = to_wide_returns(df)
     port_ret = equal_weight_returns(wide)
     true_regime = regime_series(df).reindex(wide.index)
@@ -567,11 +648,13 @@ def fit_regime_detector(
 
     model = GaussianHMM(
         n_states=config.HMM_N_STATES,
-        n_init=config.HMM_N_INIT,
+        n_init=n_init,
         max_iter=config.HMM_MAX_ITER,
         tol=config.HMM_TOL,
-        reg_covar=config.HMM_REG_COVAR,
+        reg_covar=reg_covar,
         seed=seed,
+        trans_pseudocount=trans_pseudocount,
+        init_strategy=init_strategy,
     ).fit(x_train)
 
     assert model.params_ is not None
@@ -593,7 +676,11 @@ def fit_regime_detector(
 
     pi_next = model.predict_proba_next(x_all)
     p_stress = np.clip(pi_next[:, 1], 0.0, 1.0)
-    regime_pred = (p_stress > config.HMM_STRESS_PROB_THRESHOLD).astype("int64")
+    regime_pred = apply_hysteresis(
+        p_stress,
+        threshold_on=threshold_on,
+        threshold_off=eff_off,
+    )
 
     var_arr, es_arr = mixture_var_es(
         pi=pi_next,

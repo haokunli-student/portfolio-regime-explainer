@@ -379,3 +379,25 @@ def regime_switch_diagnostics(
         "onsets_detected": float(len(lags)),
         "mean_detection_lag_days": mean_lag,
     }
+
+
+def brier_score(
+    y_true: pd.Series | np.ndarray,
+    p: pd.Series | np.ndarray,
+) -> float:
+    """Compute the binary Brier score (mean squared probability error).
+
+    Used strictly as a probability-calibration diagnostic (lower is better).
+
+    Args:
+        y_true: Ground-truth binary labels in ``{0, 1}``.
+        p: Predicted probabilities for class ``1`` in ``[0.0, 1.0]``.
+
+    Returns:
+        Scalar mean squared error in ``[0.0, 1.0]``.
+    """
+    yt = np.asarray(y_true, dtype="float64")
+    probs = np.asarray(p, dtype="float64")
+    if yt.size == 0 or yt.shape != probs.shape:
+        raise ValueError("y_true and p must be non-empty arrays of identical shape.")
+    return float(np.mean((probs - yt) ** 2))

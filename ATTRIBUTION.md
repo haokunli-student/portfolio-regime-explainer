@@ -7,9 +7,17 @@
   (`PRE_SEED=42`). Contains no third-party or proprietary market data. See
   [`data/README.md`](data/README.md) for the exact schema and generation
   parameters.
-- **Public datasets (future / optional):** `TODO:` If you later add real
-  public datasets (e.g., FRED, Stooq, Yahoo Finance extracts), list each
-  source URL, retrieval date, coverage window, and license terms here.
+- **Optional real-data out-of-time (OOT) check (`src/eval/oot_check.py`):**
+  Not bundled in the repository and not required for offline tests or CLI runs.
+  When invoked manually, supports two public daily index CSV endpoints:
+  - **Stooq S&P 500 daily index (`^spx`):**
+    `https://stooq.com/q/d/l/?s=^spx&i=d` — retrieval date recorded in
+    `reports/oot_report.json` when run; subject to Stooq terms (educational /
+    non-commercial use).
+  - **FRED S&P 500 daily index (`SP500`):**
+    `https://fred.stlouisfed.org/graph/fredgraph.csv?id=SP500` — retrieval date
+    recorded in `reports/oot_report.json` when run; subject to S&P Dow Jones
+    Indices / FRED terms of use.
 
 ## Models
 
@@ -50,23 +58,26 @@ Standard library modules used include `argparse`, `dataclasses`, `json`,
 
 ## Contributors
 
-- `[USER_TO_FILL]` — Solo student author (problem framing, review, final
-  submission ownership).
+- **Haokun LI** ([haokunli-student](https://github.com/haokunli-student?tab=repositories)) — Solo student author (problem framing, review, final submission ownership).
 
 ## AI-Assistance Disclosure
 
 - **Drafted with AI assistance:** Code scaffolding, core modules
   (`src/config.py`, `src/data_loader.py`, `src/baseline.py`,
   `src/models/regime_detector.py`, `src/eval/metrics.py`,
-  `src/eval/compare.py`, `app/main.py`), unit/smoke tests
-  (`tests/test_smoke.py`, `tests/test_regime_detector.py`), documentation
-  (`README.md`, `ATTRIBUTION.md`, `DISCLAIMER.md`, `data/README.md`), the
-  synthetic data generator (`data/generate_sample.py`), and the minimalist
-  logo (`app/assets/logo.svg`) were drafted with an AI coding assistant
-  (Google Antigravity agent).
+  `src/eval/compare.py`, `src/eval/ablation.py`, `src/eval/oot_check.py`,
+  `app/main.py`), unit/smoke tests (`tests/test_smoke.py`,
+  `tests/test_regime_detector.py`, `tests/test_ablation.py`,
+  `tests/test_oot_check.py`), documentation (`README.md`, `ATTRIBUTION.md`,
+  `DISCLAIMER.md`, `data/README.md`), the synthetic data generator
+  (`data/generate_sample.py`), and the minimalist logo
+  (`app/assets/logo.svg`) were drafted with an AI coding assistant (Google
+  Antigravity agent).
 - **Locally executed & verified (`2026-12-27`, Windows / Python 3.11.9):**
   - Clean virtual-environment install of exact pins in `requirements.txt`.
-  - Automated test suite: `pytest -q` passed (`14 passed, 1 warning`).
-  - Headless CLI baseline and comparison reports reproduced via
+  - Automated test suite: `pytest -q` passed (`25 passed, 1 warning`).
+  - Headless CLI baseline, comparison, and ablation reports reproduced via
     `python -m app.main --cli --compare` with `PRE_SEED=42`.
-- **Author review/sign-off:** `[USER_TO_FILL]`
+- **Author review/sign-off:** Haokun LI (`2026-12-27`) — locally verified
+  automated tests (`pytest -q`), CLI baseline/comparison/ablation reports, and
+  educational scope/limitations.
