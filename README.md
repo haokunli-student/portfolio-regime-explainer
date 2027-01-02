@@ -2,6 +2,8 @@
 
 # Portfolio Regime Explainer
 
+[![CI](https://github.com/haokunli-student/portfolio-regime-explainer/actions/workflows/ci.yml/badge.svg)](https://github.com/haokunli-student/portfolio-regime-explainer/actions/workflows/ci.yml)
+
 **Repository:** https://github.com/haokunli-student/portfolio-regime-explainer *(under [haokunli-student](https://github.com/haokunli-student?tab=repositories); update slug only if the final repo name differs)*
 
 > **Educational disclaimer:** This prototype uses synthetic data for educational
